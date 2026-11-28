@@ -115,7 +115,7 @@
     [/fransiz|fransız|fran[cç]ais|french|franz/i, "fr-FR"], [/italyan|italian|italien/i, "it-IT"],
   ];
   function dilTahmin(...metinler) {
-    const t = metinler.filter(Boolean).join(" ");
+    const t = metinler.filter(Boolean).join(" ").replace(/İ/g, "i").replace(/ı/g, "i");  // Turkce I: /i bayragi İ ve ı harfini i saymaz
     for (const [re, dil] of DILLER) if (re.test(t)) return dil;
     return "de-DE";
   }

@@ -1,6 +1,6 @@
 /* app.js — Kelime Karti arayuzu. Veri cihazdan cikmaz: dosya tarayicida okunur, tarayicinin deposunda tutulur. */
 "use strict";
-const SURUM = "2.2.1";
+const SURUM = "2.3.0";
 const $ = (s, k = document) => k.querySelector(s);
 const $$ = (s, k = document) => [...k.querySelectorAll(s)];
 
@@ -601,7 +601,7 @@ function lev(a, b) {
 const benzerlik = (a, b) => { a = KKParse.sade(a); b = KKParse.sade(b); return 1 - lev(a, b) / Math.max(1, a.length, b.length); };
 
 function calisKartlari() {
-  const xs = D.liste.kartlar.map((k, n) => ({ k, n })).filter((x) => gorunurMu(x.k) && aramaUyar(x.k));
+  const xs = D.liste.kartlar.map((k, n) => ({ k, n })).filter((x) => gorunurMu(x.k) && aramaUyar(x.k) && bolumSecili(x.k));
   if (D.sira) xs.sort((a, b) => D.sira.get(a.n) - D.sira.get(b.n));
   return xs;
 }
@@ -695,6 +695,23 @@ function farkHtml(cevap, dogru) {
 }
 
 // ---- oturum
+// Bolum = dosyadaki "## " basligi (kart.o). Calis yalniz secili bolumlerin kartlarini alir; secim liste basina saklanir.
+function bolumler() { return [...new Set(D.liste.kartlar.map((k) => k.o))].filter(Boolean); }
+function bolumSecili(k) { const s = D.ayar.bolumKapali; return !k.o || !s || !s.includes(k.o); }
+function bolumAdi(o) { const m = /^(\d{4}-\d{2}-\d{2})\s*[—–-]?\s*(.*)$/.exec(o); return m ? `${m[2]} (${m[1]})` : o; }
+function bolumPaneli() {
+  const bs = bolumler();
+  if (bs.length < 2) return "";
+  const kapali = new Set(D.ayar.bolumKapali || []);
+  const say = new Map();
+  for (const k of D.liste.kartlar) if (k.o && gorunurMu(k) && aramaUyar(k)) say.set(k.o, (say.get(k.o) || 0) + 1);
+  const secili = bs.filter((o) => !kapali.has(o)).length;
+  return `<h4>Bölümler <small>${secili}/${bs.length}</small></h4>
+    <div class="dugmeler bolum-dugme"><button data-bolumhepsi="1" title="Bütün bölümleri seçer">Hepsi</button>
+      <button data-bolumhepsi="0" title="Seçimi temizler; sonra çalışmak istediğiniz bölümleri işaretleyin">Hiçbiri</button></div>
+    <div class="bolumler">${bs.map((o, i) => `<label><input type="checkbox" data-bolum="${i}" ${kapali.has(o) ? "" : "checked"}>
+      <span>${KKParse.satirIci(bolumAdi(o))}</span> <small>${say.get(o) || 0}</small></label>`).join("")}</div>`;
+}
 function calisPaneli() {
   const xs = calisKartlari();
   const turler = testTurleri(xs);
@@ -703,7 +720,8 @@ function calisPaneli() {
   const kip = (k, ad, aciklama, kapat) => `<button class="kip${kapat ? "" : " ana"}" data-kip="${k}" ${kapat ? "disabled" : ""}>
     <b>${ad}</b><small>${aciklama}</small></button>`;
   const d = panelAc("calisPanel", `<h3>Çalış</h3>
-    <p class="soluk">${xs.length} kart (şu anki süzgeç${D.ara ? " ve arama" : ""}). Soru Grup 1, cevap Grup 2; yönü ⚙ → ⇄ değiştirir.</p>
+    <p class="soluk">${xs.length} kart (şu anki süzgeç${D.ara ? ", arama" : ""}${bolumler().length > 1 ? ", seçili bölümler" : ""}). Soru Grup 1, cevap Grup 2; yönü ⚙ → ⇄ değiştirir.</p>
+    ${bolumPaneli()}
     <div class="kipler">
       ${kip("acbak", "Aç-bak", `cevabı aç · 1 ya da ${BS_ETIKET} bildim · 2 ya da V bilemedim`, !xs.length)}
       ${kip("yaz", "Yaz", "cevabı yaz · Enter kontrol · kararı siz verirsiniz", !xs.length)}
@@ -720,6 +738,15 @@ function calisPaneli() {
     D.ayar.testKapali = [...s]; ayarKaydet(); calisPaneli();
   }));
   $("#calisKar", d).onchange = (e) => { D.ayar.calisKaristir = e.target.checked; ayarKaydet(); };
+  const bs = bolumler();
+  $$("[data-bolum]", d).forEach((c) => (c.onchange = () => {
+    const s = new Set(D.ayar.bolumKapali || []), o = bs[+c.dataset.bolum];
+    if (c.checked) s.delete(o); else s.add(o);
+    D.ayar.bolumKapali = [...s]; ayarKaydet(); calisPaneli();
+  }));
+  $$("[data-bolumhepsi]", d).forEach((b) => (b.onclick = () => {
+    D.ayar.bolumKapali = b.dataset.bolumhepsi === "1" ? [] : [...bs]; ayarKaydet(); calisPaneli();
+  }));
   $$("[data-kip]", d).forEach((b) => (b.onclick = () => { d.close(); calisBasla(b.dataset.kip); }));
 }
 
