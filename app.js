@@ -1,6 +1,6 @@
 /* app.js — Kelime Karti arayuzu. Veri cihazdan cikmaz: dosya tarayicida okunur, tarayicinin deposunda tutulur. */
 "use strict";
-const SURUM = "2.3.0";
+const SURUM = "2.4.0";
 const $ = (s, k = document) => k.querySelector(s);
 const $$ = (s, k = document) => [...k.querySelectorAll(s)];
 
@@ -68,6 +68,7 @@ function listeAc(id) {
   $("#listeBtn").textContent = (liste.baslik || liste.ad) + " ▾";
   document.title = (liste.baslik || liste.ad) + " — Kelime Kartı";
   ciz();
+  if (bolumler().length > 1) yanAc(genisEkran() && depo.al("kk.yan", false), true);
 }
 const ayarKaydet = () => depo.koy("kk.ayar." + D.id, D.ayar);
 const isaretKaydet = () => depo.koy("kk.isaret." + D.id, D.isaret);
@@ -141,24 +142,94 @@ function kartHtml(kart, n) {
 
 function ciz() {
   const ana = $("#ana");
-  const kartlar = D.liste.kartlar.map((k, n) => ({ k, n })).filter((x) => gorunurMu(x.k) && aramaUyar(x.k));
+  const tum = D.liste.kartlar.map((k, n) => ({ k, n })).filter((x) => gorunurMu(x.k) && aramaUyar(x.k));
+  const bs = bolumler(), tek = tekSayfa(), aktif = tek ? aktifBolum() : null;
+  // Single page: yalniz secili bolum; bolumsuz kartlar (ilk "## " basligindan once) ilk bolumle gosterilir
+  const kartlar = tek ? tum.filter((x) => x.k.o === aktif || (!x.k.o && aktif === bs[0])) : tum;
   const gruplar = new Map();
-  for (const x of kartlar) { if (!gruplar.has(x.k.o)) gruplar.set(x.k.o, []); gruplar.get(x.k.o).push(x); }
+  if (tek) gruplar.set(aktif, []);
+  for (const x of kartlar) { const o = tek ? aktif : x.k.o; if (!gruplar.has(o)) gruplar.set(o, []); gruplar.get(o).push(x); }
   if (D.sira) for (const g of gruplar.values()) g.sort((a, b) => D.sira.get(a.n) - D.sira.get(b.n));
   let html = "";
   for (const [o, xs] of gruplar) {
-    const kartHtmlleri = xs.map((x) => kartHtml(x.k, x.n)).join("");
+    const kartHtmlleri = xs.length ? xs.map((x) => kartHtml(x.k, x.n)).join("") : `<div class="bos-durum">${bosMetin()}</div>`;
     if (!o) { html += `<div class="kartlar">${kartHtmlleri}</div>`; continue; }
     const m = /^(\d{4}-\d{2}-\d{2})\s*[—–-]?\s*(.*)$/.exec(o);
-    const tarih = m ? m[1] : "", konu = m ? m[2] : o;
-    html += `<section class="oturum"><div class="oturum-bas"><span class="tarih">${KKParse.satirIci(tarih)}</span>
-      <h2>${KKParse.satirIci(konu)}</h2><span class="ok">▾</span></div><div class="kartlar">${kartHtmlleri}</div></section>`;
+    const tarih = m ? m[1] : "", konu = m ? m[2] : o, i = bs.indexOf(o);
+    const bas = tek
+      ? `<div class="oturum-bas tek"><button class="ikon gez" data-gez="-1" ${i <= 0 ? "disabled" : ""} title="Previous section ([)" aria-label="Previous section">${IKON.onceki}</button>
+          <span class="tarih">${KKParse.satirIci(tarih)}</span><h2>${KKParse.satirIci(konu)}</h2><small class="sira">${i + 1}/${bs.length}</small>
+          <button class="ikon gez" data-gez="1" ${i >= bs.length - 1 ? "disabled" : ""} title="Next section (])" aria-label="Next section">${IKON.sonraki}</button></div>`
+      : `<div class="oturum-bas"><span class="tarih">${KKParse.satirIci(tarih)}</span>
+          <h2>${KKParse.satirIci(konu)}</h2><span class="ok">▾</span></div>`;
+    html += `<section class="oturum" data-bolum-i="${i}">${bas}<div class="kartlar">${kartHtmlleri}</div></section>`;
   }
-  if (!kartlar.length) html = `<div class="bos-durum">${bosMetin()}</div>`;
+  if (!kartlar.length && !tek) html = `<div class="bos-durum">${bosMetin()}</div>`;
   ana.innerHTML = html;
   D.odak = -1;
   ustGuncelle();
+  yanCiz();
 }
+
+// ---- bolum gezintisi: kenar cubugu (Sections), Seamless / Single page
+const IKON = {
+  yan: `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2.5" y="3.5" width="5.5" height="13" rx="2.5" fill="currentColor" opacity=".35"/><line x1="8" y1="3.5" x2="8" y2="16.5" stroke="currentColor" stroke-width="1.6"/></svg>`,
+  onceki: `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  sonraki: `<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+};
+const genisEkran = () => matchMedia("(min-width:1100px)").matches;
+// Arama butun bolumlerde arar; arama varken Single page da Seamless gibi gosterir
+function tekSayfa() { return D.ayar.gorunum === "single" && bolumler().length > 1 && !D.ara; }
+function aktifBolum() { const bs = bolumler(); return bs.includes(D.ayar.bolum) ? D.ayar.bolum : bs[0]; }
+function gorunenBolum() {
+  if (tekSayfa()) return bolumler().indexOf(aktifBolum());
+  const sinir = $("#ust").getBoundingClientRect().bottom + 12;
+  let i = -1;
+  for (const s of $$("#ana .oturum")) { if (s.getBoundingClientRect().top <= sinir) i = +s.dataset.bolumI; else break; }
+  if (i < 0) { const ilk = $("#ana .oturum"); i = ilk ? +ilk.dataset.bolumI : 0; }
+  return i;
+}
+function bolumeGit(i) {
+  const bs = bolumler();
+  if (i < 0 || i >= bs.length) return;
+  if (tekSayfa()) { D.ayar.bolum = bs[i]; ayarKaydet(); ciz(); scrollTo(0, 0); }
+  else {
+    const s = $(`#ana .oturum[data-bolum-i="${i}"]`);
+    if (!s) { bildir("Bu bölümde şu anki süzgece uyan kart yok."); return; }
+    s.classList.remove("kapali");
+    scrollTo({ top: s.getBoundingClientRect().top + scrollY - $("#ust").offsetHeight - 8, behavior: "smooth" });
+  }
+  if (!genisEkran()) yanAc(false);
+}
+function yanCiz() {
+  const bs = bolumler();
+  $("#yanBtn").hidden = bs.length < 2;
+  if (bs.length < 2) { yanAc(false, true); return; }
+  if ($("#yan").hidden) return;
+  const say = new Map();
+  for (const k of D.liste.kartlar) if (k.o && gorunurMu(k) && aramaUyar(k)) say.set(k.o, (say.get(k.o) || 0) + 1);
+  const a = gorunenBolum();
+  $("#yanListe").innerHTML = bs.map((o, i) => `<button class="yan-oge${i === a ? " secili" : ""}${say.get(o) ? "" : " bos"}" data-yan="${i}"
+    ${i === a ? 'aria-current="true"' : ""}><span>${KKParse.satirIci(bolumAdi(o))}</span><small>${say.get(o) || 0}</small></button>`).join("");
+}
+function yanAc(ac, kaydetme) {
+  $("#yan").hidden = !ac;
+  $("#yanPerde").hidden = !ac || genisEkran();
+  document.body.classList.toggle("yan-acik", ac);
+  $("#yanBtn").classList.toggle("secili", ac);
+  $("#yanBtn").setAttribute("aria-expanded", ac);
+  if (!kaydetme && genisEkran()) depo.koy("kk.yan", ac);
+  if (ac) yanCiz();
+}
+let yanKare = 0;
+addEventListener("scroll", () => {
+  if ($("#yan").hidden || tekSayfa() || yanKare) return;
+  yanKare = requestAnimationFrame(() => {
+    yanKare = 0;
+    const a = gorunenBolum();
+    for (const b of $$("#yanListe .yan-oge")) { const s = +b.dataset.yan === a; b.classList.toggle("secili", s); if (s) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); }
+  });
+}, { passive: true });
 function bosMetin() {
   if (D.ara) return "Aramaya uyan kart yok.";
   return {
@@ -186,8 +257,10 @@ function ozelVar(g) { for (const o of D.ozel.values()) if (g in o) return true; 
 
 // ------------------------------------------------------------ kart olaylari
 $("#ana").addEventListener("click", (e) => {
+  const gez = e.target.closest("button[data-gez]");
+  if (gez) { bolumeGit(bolumler().indexOf(aktifBolum()) + +gez.dataset.gez); return; }
   const bas = e.target.closest(".oturum-bas");
-  if (bas) { bas.parentElement.classList.toggle("kapali"); return; }
+  if (bas) { if (!bas.classList.contains("tek")) bas.parentElement.classList.toggle("kapali"); return; }
   const kartEl = e.target.closest(".kart");
   if (!kartEl) return;
   const kart = D.liste.kartlar[+kartEl.dataset.n];
@@ -329,6 +402,11 @@ $("#karBtn").addEventListener("click", () => {
 });
 $("#listeBtn").addEventListener("click", listePaneli);
 $("#ayarBtn").addEventListener("click", ayarPaneli);
+$("#yanBtn").innerHTML = IKON.yan;
+$("#yanBtn").addEventListener("click", () => yanAc($("#yan").hidden));
+$("#yanKapat").addEventListener("click", () => yanAc(false));
+$("#yanPerde").addEventListener("click", () => yanAc(false));
+$("#yanListe").addEventListener("click", (e) => { const b = e.target.closest("[data-yan]"); if (b) bolumeGit(+b.dataset.yan); });
 $("#bilgiBtn").addEventListener("click", bilgiPaneli);
 $("#calisBtn").addEventListener("click", calisPaneli);
 for (const d of $$("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
@@ -360,6 +438,9 @@ document.addEventListener("keydown", (e) => {
     case "s": if (kart) oku(kart); break;
     case "/": e.preventDefault(); $("#ara").hidden = false; $("#ara").focus(); break;
     case "c": calisPaneli(); break;
+    case "[": bolumeGit(gorunenBolum() - 1); break;
+    case "]": bolumeGit(gorunenBolum() + 1); break;
+    case "b": if (bolumler().length > 1) yanAc($("#yan").hidden); break;
   }
 });
 
@@ -385,6 +466,8 @@ function ayarPaneli() {
   const d = panelAc("ayarPanel", `<h3>Ayarlar</h3>
     <h4>Alanlar ve gruplar</h4>${a.map(alanSatir).join("")}
     <div class="dugmeler" style="margin-top:10px"><button id="degisBtn">⇄ Grupları değiştir</button></div>
+    ${bolumler().length > 1 ? `<h4 lang="en">Sections</h4>
+      <span class="segment" id="gorunumSec"><button data-v="seamless" class="${D.ayar.gorunum === "single" ? "" : "secili"}" title="Shows all sections one after another">Seamless</button><button data-v="single" class="${D.ayar.gorunum === "single" ? "secili" : ""}" title="Shows one section at a time; ‹ › or [ ] switch sections">Single page</button></span>` : ""}
     <h4>Sesli okuma</h4>
     <div class="ses-satir"><select id="dilSec" aria-label="Dil">${diller.map(([v, t]) => `<option value="${v}" ${v === D.ayar.dil ? "selected" : ""}>${t}</option>`).join("")}</select>
       <select id="sesSec" aria-label="Ses">${sesSecenekleri(D.ayar.dil)}</select>
@@ -408,6 +491,16 @@ function ayarPaneli() {
     $$("button", s).forEach((x) => x.classList.toggle("secili", x === b));
     ayarKaydet(); ciz();
   }));
+  const gs = $("#gorunumSec", d);
+  if (gs) gs.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const i = gorunenBolum();
+    D.ayar.gorunum = b.dataset.v;
+    if (b.dataset.v === "single") D.ayar.bolum = bolumler()[i];
+    $$("button", gs).forEach((x) => x.classList.toggle("secili", x === b));
+    ayarKaydet(); ciz();
+    if (b.dataset.v === "seamless") requestAnimationFrame(() => bolumeGit(i)); else scrollTo(0, 0);
+  };
   $("#degisBtn", d).onclick = () => {
     for (const k in D.ayar.grup) if (D.ayar.grup[k]) D.ayar.grup[k] = 3 - D.ayar.grup[k];
     D.ayar.acik = { 1: D.ayar.acik[2], 2: D.ayar.acik[1] };
@@ -529,6 +622,7 @@ function isaretIce() {
 // ------------------------------------------------------------ karsilama ve ornek
 function karsilama() {
   $("#ust").hidden = true;
+  yanAc(false, true);
   document.title = "Kelime Kartı";
   $("#ana").innerHTML = `<div class="karsilama"><h1>🧠 Kelime Kartı</h1>
     <p>Kelime listenizi üstü örtülü kartlara çevirir. Dokununca açılır; öğrendiklerinizi işaretlersiniz.</p>
@@ -708,7 +802,8 @@ function bolumPaneli() {
   const secili = bs.filter((o) => !kapali.has(o)).length;
   return `<h4>Bölümler <small>${secili}/${bs.length}</small></h4>
     <div class="dugmeler bolum-dugme"><button data-bolumhepsi="1" title="Bütün bölümleri seçer">Hepsi</button>
-      <button data-bolumhepsi="0" title="Seçimi temizler; sonra çalışmak istediğiniz bölümleri işaretleyin">Hiçbiri</button></div>
+      <button data-bolumhepsi="0" title="Seçimi temizler; sonra çalışmak istediğiniz bölümleri işaretleyin">Hiçbiri</button>
+      ${tekSayfa() ? `<button data-bolumtek title="Selects only the section shown on the main page">Only this section</button>` : ""}</div>
     <div class="bolumler">${bs.map((o, i) => `<label><input type="checkbox" data-bolum="${i}" ${kapali.has(o) ? "" : "checked"}>
       <span>${KKParse.satirIci(bolumAdi(o))}</span> <small>${say.get(o) || 0}</small></label>`).join("")}</div>`;
 }
@@ -744,6 +839,8 @@ function calisPaneli() {
     if (c.checked) s.delete(o); else s.add(o);
     D.ayar.bolumKapali = [...s]; ayarKaydet(); calisPaneli();
   }));
+  const bt = $("[data-bolumtek]", d);
+  if (bt) bt.onclick = () => { const a = aktifBolum(); D.ayar.bolumKapali = bs.filter((o) => o !== a); ayarKaydet(); calisPaneli(); };
   $$("[data-bolumhepsi]", d).forEach((b) => (b.onclick = () => {
     D.ayar.bolumKapali = b.dataset.bolumhepsi === "1" ? [] : [...bs]; ayarKaydet(); calisPaneli();
   }));
